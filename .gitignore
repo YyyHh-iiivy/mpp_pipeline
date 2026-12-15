@@ -1,4 +1,5 @@
 流媒体服务器总结.md
 
-build/
+big_core/build/
 *.o
+!small_core/build/small_app

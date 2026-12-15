@@ -3,7 +3,7 @@
 set -eu
 
 root=${1:-.}
-header="$root/big_core/mpp_pipeline/mpp_pipeline.h"
+header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
 sconscript="$root/big_core/SConscript"
 
 require_pattern() {

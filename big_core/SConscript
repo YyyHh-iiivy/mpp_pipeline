@@ -21,21 +21,21 @@ if motion_diag is not None:
 
 # --- 源码白名单 ---
 src = [
-    'mpp_pipeline/mpp_pipeline.c',
-    'mpp_pipeline/pipeline_worker.c',
-    'mpp_pipeline/media_vb.c',
-    'mpp_pipeline/media_venc.c',
-    'mpp_pipeline/media_vicap.c',
-    'mpp_pipeline/media_bind.c',
-    'mpp_pipeline/media_cleanup.c',
-    'mpp_pipeline/stream_export.c',
-    'mpp_pipeline/stream_nalu_ipc.c',
-    'mpp_pipeline/media_osd.c',
-    'mpp_pipeline/motion_ai_frame.c',
-    'mpp_pipeline/motion_detect_default.c',
+    'mpp_pipeline/app/mpp_pipeline.c',
+    'mpp_pipeline/app/pipeline_worker.c',
+    'mpp_pipeline/media/media_vb.c',
+    'mpp_pipeline/media/media_venc.c',
+    'mpp_pipeline/media/media_vicap.c',
+    'mpp_pipeline/media/media_bind.c',
+    'mpp_pipeline/app/media_cleanup.c',
+    'mpp_pipeline/stream/stream_export.c',
+    'mpp_pipeline/stream/stream_nalu_ipc.c',
+    'mpp_pipeline/media/media_osd.c',
+    'mpp_pipeline/motion/motion_ai_frame.c',
+    'mpp_pipeline/motion/motion_detect_default.c',
     'mpp_pipeline/motion_detect.c',
-    'mpp_pipeline/motion_adapter.c',
-    'mpp_pipeline/motion_thread.c',
+    'mpp_pipeline/motion/motion_adapter.c',
+    'mpp_pipeline/motion/motion_thread.c',
 ]
 
 # --- MPP 头文件路径 ---
@@ -43,6 +43,8 @@ MPP_INC = '/home/ubuntu/k230_sdk/src/big/mpp'
 DATAFIFO_ROOT = '/home/ubuntu/k230_sdk/src/common/cdk/user/component/datafifo'
 CPPPATH = [
     cwd,
+    os.path.join(cwd, 'mpp_pipeline'),
+    os.path.join(cwd, 'mpp_pipeline', 'include'),
     os.path.join(MPP_INC, 'include'),
     os.path.join(MPP_INC, 'include/comm'),
     os.path.join(MPP_INC, 'include/ioctl'),

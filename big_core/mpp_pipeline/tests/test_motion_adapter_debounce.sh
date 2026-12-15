@@ -175,13 +175,13 @@ int main(void)
 }
 EOF
 
-cp "$root/big_core/mpp_pipeline/motion_adapter.c" "$tmpdir/motion_adapter.c"
+cp "$root/big_core/mpp_pipeline/motion/motion_adapter.c" "$tmpdir/motion_adapter.c"
 
 gcc -Wall -Wextra \
     -DMOTION_STATE_DIAG_ENABLE=1 \
     -Dclock_gettime=test_clock_gettime \
     -I"$tmpdir" \
-    -I"$root/big_core/mpp_pipeline" \
+    -I"$root/big_core/mpp_pipeline/include" \
     -I/home/ubuntu/k230_sdk/src/big/mpp/include \
     -c "$tmpdir/motion_adapter.c" \
     -o "$tmpdir/motion_adapter.o"
@@ -189,7 +189,7 @@ gcc -Wall -Wextra \
 gcc -Wall -Wextra \
     -DMOTION_STATE_DIAG_ENABLE=1 \
     -I"$tmpdir" \
-    -I"$root/big_core/mpp_pipeline" \
+    -I"$root/big_core/mpp_pipeline/include" \
     -I/home/ubuntu/k230_sdk/src/big/mpp/include \
     -c "$tmpdir/test_motion_adapter_debounce.c" \
     -o "$tmpdir/test_motion_adapter_debounce.o"

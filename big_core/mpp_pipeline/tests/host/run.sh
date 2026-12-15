@@ -9,7 +9,7 @@ rt=$sdk/big/rt-smart/userapps
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-flags=(-std=gnu11 -g -Wall -Werror -I"$src" -I"$src/.." -I"$rt"
+flags=(-std=gnu11 -g -Wall -Werror -I"$src/include" -I"$src" -I"$src/.." -I"$rt"
        -I"$mpp"/include{,/comm,/ioctl} -I"$mpp/userapps/api"
        -I"$sdk/common/cdk/user/component/datafifo/include"
        -I"$rt/sdk/rt-thread"/{include,components/{drivers,dfs,net,finsh}})
@@ -21,8 +21,21 @@ done
 if [[ ${SANITIZE:-0} == 1 ]]; then
     flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all -no-pie)
 fi
+# 用同一套 mock 对照整理前的平铺快照和当前源码。
+if [[ -d "$src/app" ]]; then
+    app="$src/app"
+    media="$src/media"
+    motion="$src/motion"
+    stream="$src/stream"
+else
+    app="$src"
+    media="$src"
+    motion="$src"
+    stream="$src"
+fi
+
 cd "$tmp"
-gcc "${flags[@]}" -Dclock_gettime=mock_clock_gettime -c "$src"/stream_{export,nalu_ipc}.c
+gcc "${flags[@]}" -Dclock_gettime=mock_clock_gettime -c "$stream"/stream_{export,nalu_ipc}.c
 gcc "${flags[@]}" -Wextra "$here/test_export.c" stream_*.o -o test_export
 timeout 15 ./test_export | tee export.log
 # Event IDs remain local. Verify delivery order from the observable log.
@@ -31,9 +44,13 @@ awk '/Snapshot request delivered to DATAFIFO/ {
     if ($7 != "event_id=" expected) exit 1
 } END { if (count != 9) exit 1 }' export.log
 
-sources=("$src"/{media_*,motion_adapter,motion_ai_frame,motion_thread,mpp_pipeline}.c)
-if [[ -f "$src/pipeline_worker.c" ]]; then
-    sources+=("$src/pipeline_worker.c")
+sources=(
+    "$app"/{mpp_pipeline,media_cleanup}.c
+    "$media"/media_{vb,vicap,bind,venc,osd}.c
+    "$motion"/motion_{adapter,ai_frame,thread}.c
+)
+if [[ -f "$app/pipeline_worker.c" ]]; then
+    sources+=("$app/pipeline_worker.c")
 fi
 gcc "${flags[@]}" -Dmain=pipeline_main -Dclock_gettime=mock_clock_gettime -Dtime=mock_time -c "${sources[@]}"
 gcc "${flags[@]}" -Wextra "$here/test_pipeline.c" ./*.o -pthread -o test_pipeline

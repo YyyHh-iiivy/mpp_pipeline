@@ -2,14 +2,14 @@
 set -eu
 
 root=${1:-.}
-header="$root/big_core/mpp_pipeline/mpp_pipeline.h"
+header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
 ipc_header="$root/big_core/mpp_pipeline/mpp_nalu_ipc.h"
-ipc_file="$root/big_core/mpp_pipeline/stream_nalu_ipc.c"
-export_file="$root/big_core/mpp_pipeline/stream_export.c"
-motion_thread_file="$root/big_core/mpp_pipeline/motion_thread.c"
-pipeline_file="$root/big_core/mpp_pipeline/media_cleanup.c"
-vb_file="$root/big_core/mpp_pipeline/media_vb.c"
-venc_file="$root/big_core/mpp_pipeline/media_venc.c"
+ipc_file="$root/big_core/mpp_pipeline/stream/stream_nalu_ipc.c"
+export_file="$root/big_core/mpp_pipeline/stream/stream_export.c"
+motion_thread_file="$root/big_core/mpp_pipeline/motion/motion_thread.c"
+pipeline_file="$root/big_core/mpp_pipeline/app/media_cleanup.c"
+vb_file="$root/big_core/mpp_pipeline/media/media_vb.c"
+venc_file="$root/big_core/mpp_pipeline/media/media_venc.c"
 
 require_pattern() {
     file=$1

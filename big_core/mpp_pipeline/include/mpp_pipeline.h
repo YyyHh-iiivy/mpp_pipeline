@@ -58,9 +58,9 @@
 #define ALIGN_UP(addr, size)  (((addr) + ((size) - 1U)) & (~((size) - 1U)))
 
 /* 主路沿用已有的 0xFFF 参数。它与 AI 路径的 0x1000 不同，改动需重新验证池大小。 */
-#define FRAME_BUF_SIZE   ALIGN_UP(ENC_WIDTH * ENC_HEIGHT * 2, 0xFFF)
-#define STREAM_BUF_SIZE  ALIGN_UP(ENC_WIDTH * ENC_HEIGHT / 2, 0xFFF)
-#define CHN_BUF_SIZE     ALIGN_UP(ENC_WIDTH * ENC_HEIGHT * 3 / 2, 0xFFF)
+#define FRAME_BUF_SIZE   ALIGN_UP(ENC_WIDTH * ENC_HEIGHT * 2, 0x1000)
+#define STREAM_BUF_SIZE  ALIGN_UP(ENC_WIDTH * ENC_HEIGHT / 2, 0x1000)
+#define CHN_BUF_SIZE     ALIGN_UP(ENC_WIDTH * ENC_HEIGHT * 3 / 2, 0x1000)
 
 /* AI 低清旁路配置 */
 #define AI_WIDTH   AI_GRAY_MAX_WIDTH

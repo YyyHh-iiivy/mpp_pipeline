@@ -2,9 +2,9 @@
 set -eu
 
 root=${1:-.}
-header="$root/big_core/mpp_pipeline/mpp_pipeline.h"
-vicap_file="$root/big_core/mpp_pipeline/media_vicap.c"
-venc_file="$root/big_core/mpp_pipeline/media_venc.c"
+header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
+vicap_file="$root/big_core/mpp_pipeline/media/media_vicap.c"
+venc_file="$root/big_core/mpp_pipeline/media/media_venc.c"
 
 require_pattern() {
     file=$1

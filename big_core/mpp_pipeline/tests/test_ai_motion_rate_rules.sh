@@ -3,8 +3,8 @@
 set -eu
 
 root=${1:-.}
-header="$root/big_core/mpp_pipeline/mpp_pipeline.h"
-motion_file="$root/big_core/mpp_pipeline/motion_thread.c"
+header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
+motion_file="$root/big_core/mpp_pipeline/motion/motion_thread.c"
 
 require_pattern() {
     file=$1
@@ -47,7 +47,7 @@ reject_pattern "$header" \
     'AI_MOTION_PROCESS_(FPS|INTERVAL_MS)' \
     "obsolete post-dump processing gate must not be present"
 
-require_pattern "$root/big_core/mpp_pipeline/mpp_time.h" \
+require_pattern "$root/big_core/mpp_pipeline/include/mpp_time.h" \
     'clock_gettime[[:space:]]*\([[:space:]]*CLOCK_MONOTONIC' \
     "AI pacing must use a monotonic clock"
 require_pattern "$motion_file" \

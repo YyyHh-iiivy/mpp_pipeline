@@ -47,34 +47,25 @@ reject_pattern "$header" \
     'AI_MOTION_PROCESS_(FPS|INTERVAL_MS)' \
     "obsolete post-dump processing gate must not be present"
 
-require_pattern "$motion_file" \
+require_pattern "$root/big_core/mpp_pipeline/mpp_time.h" \
     'clock_gettime[[:space:]]*\([[:space:]]*CLOCK_MONOTONIC' \
     "AI pacing must use a monotonic clock"
 require_pattern "$motion_file" \
     'static k_bool ai_motion_wait_until_next_acquire[[:space:]]*\(' \
     "AI wait must be isolated in a helper"
-require_pattern "$motion_file" \
-    'static void ai_motion_schedule_next_acquire[[:space:]]*\(' \
-    "AI scheduling must be isolated in a helper"
-
 wait_body=$(sed -n '/static k_bool ai_motion_wait_until_next_acquire/,/^}/p' "$motion_file")
-schedule_body=$(sed -n '/static void ai_motion_schedule_next_acquire/,/^}/p' "$motion_file")
+require_pattern "$motion_file" 'next_acquire_ms = monotonic_ms\(\) \+ AI_MOTION_ACQUIRE_INTERVAL_MS;' \
+    "AI deadlines must restart from current time"
 if ! printf '%s\n' "$wait_body" | grep -q 'AI_MOTION_WAIT_SLICE_MS'; then
     echo "AI wait helper must cap sleep to the configured slice" >&2
     exit 1
 fi
-if printf '%s\n' "$wait_body" | grep -q 'ai_motion_schedule_next_acquire'; then
+if printf '%s\n' "$wait_body" | grep -Eq 'next_acquire_ms[[:space:]]*\+?='; then
     echo "AI wait helper must not advance the deadline" >&2
     exit 1
 fi
-if ! printf '%s\n' "$schedule_body" | grep -Eq '\*next_acquire_ms[[:space:]]*=[[:space:]]*ai_motion_now_ms\(\)[[:space:]]*\+'; then
-    echo "AI deadlines must restart from current time" >&2
-    exit 1
-fi
-if printf '%s\n' "$schedule_body" | grep -Eq '\*next_acquire_ms[[:space:]]*\+='; then
-    echo "AI pacing must not accumulate overdue deadlines" >&2
-    exit 1
-fi
+reject_pattern "$motion_file" 'next_acquire_ms[[:space:]]*\+=' \
+    "AI pacing must not accumulate overdue deadlines"
 
 thread_body=$(sed -n '/static void ai_motion_thread/,/^}/p' "$motion_file")
 wait_line=$(printf '%s\n' "$thread_body" | grep -n 'ai_motion_wait_until_next_acquire' | head -n1 | cut -d: -f1)
@@ -92,8 +83,9 @@ if [ -z "$adapter_line" ] || [ -z "$release_line" ] || \
     exit 1
 fi
 
-if ! printf '%s\n' "$thread_body" | grep -q 'ai_motion_schedule_next_acquire(&next_acquire_ms)'; then
-    echo "AI thread must reschedule after dump attempts" >&2
+schedule_line=$(printf '%s\n' "$thread_body" | grep -n 'next_acquire_ms = monotonic_ms()' | cut -d: -f1)
+if [ -z "$schedule_line" ] || [ "$schedule_line" -le "$release_line" ]; then
+    echo "AI scheduling must follow the dump and release paths" >&2
     exit 1
 fi
 

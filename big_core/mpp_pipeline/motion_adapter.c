@@ -1,5 +1,5 @@
-/*主要做“算法结果到管线事件”的适配*/
 #include "mpp_pipeline.h"
+#include "mpp_time.h"
 
 #define MOTION_CONFIRM_FRAMES   3U
 #define MOTION_CLEAR_FRAMES     5U
@@ -30,14 +30,6 @@ static void motion_adapter_log_state(const ai_gray_frame_view *frame,
 #define motion_adapter_log_state(frame, result, reason) ((void)0)
 #endif
 
-static k_u64 motion_now_ms(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (k_u64)ts.tv_sec * 1000ULL + (k_u64)ts.tv_nsec / 1000000ULL;
-}
-
 k_s32 motion_adapter_init(void)
 {
     g_motion_event_id = 0;
@@ -49,25 +41,19 @@ k_s32 motion_adapter_init(void)
     return 0;
 }
 
-/*
-该函数是B侧运动检测与管道控制路径之间的分界点。
-它调用motion_detect_process()，
-然后将result.is_motion/result.motion_score封装为motion_event_msg，传递给AI线程。
-它故意不读取VICAP/VENC缓冲区、释放帧或直接控制OSD；这些责任仍由调用方负责。
- */
+/* 算法仅读取视图。适配层负责连续命中、解除和周期事件，线程负责副作用。 */
 k_s32 motion_adapter_process(const ai_gray_frame_view *frame,
                              motion_event_msg *event,
                              k_bool *has_event)
 {
     k_s32 ret;
-    motion_detect_result result;
+    motion_detect_result result = {0};
     k_u64 now;
 
     if (!frame || !event || !has_event)
         return -1;
 
     memset(event, 0, sizeof(*event));
-    memset(&result, 0, sizeof(result));
     *has_event = K_FALSE;
 
     ret = motion_detect_process(frame, &result);
@@ -76,31 +62,27 @@ k_s32 motion_adapter_process(const ai_gray_frame_view *frame,
         return ret;
     }
 
-    if (result.is_motion) {
-        if (g_motion_hit_frames < MOTION_CONFIRM_FRAMES)
-            g_motion_hit_frames++;
-        g_motion_clear_frames = 0;
-    } else {
+    if (!result.is_motion) {
         g_motion_hit_frames = 0;
         if (g_motion_clear_frames < MOTION_CLEAR_FRAMES)
             g_motion_clear_frames++;
         if (g_motion_clear_frames >= MOTION_CLEAR_FRAMES)
             g_motion_active = K_FALSE;
 
-        motion_adapter_log_state(frame,
-                                 &result,
-                                 g_motion_active ? "clear_wait" : "no_motion");
+        motion_adapter_log_state(frame, &result, g_motion_active ? "clear_wait" : "no_motion");
         return 0;
     }
 
+    g_motion_clear_frames = 0;
+    if (g_motion_hit_frames < MOTION_CONFIRM_FRAMES)
+        g_motion_hit_frames++;
     if (g_motion_hit_frames < MOTION_CONFIRM_FRAMES) {
         motion_adapter_log_state(frame, &result, "confirm_wait");
         return 0;
     }
 
-    now = motion_now_ms();
-    if (g_motion_active &&
-        now - g_last_motion_event_ms < MOTION_EVENT_PERIOD_MS) {
+    now = monotonic_ms();
+    if (g_motion_active && now - g_last_motion_event_ms < MOTION_EVENT_PERIOD_MS) {
         motion_adapter_log_state(frame, &result, "period_wait");
         return 0;
     }

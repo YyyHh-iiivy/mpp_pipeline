@@ -22,6 +22,7 @@ if motion_diag is not None:
 # --- 源码白名单 ---
 src = [
     'mpp_pipeline/mpp_pipeline.c',
+    'mpp_pipeline/pipeline_worker.c',
     'mpp_pipeline/media_vb.c',
     'mpp_pipeline/media_venc.c',
     'mpp_pipeline/media_vicap.c',

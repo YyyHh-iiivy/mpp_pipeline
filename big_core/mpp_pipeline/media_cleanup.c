@@ -1,11 +1,57 @@
 #include "mpp_pipeline.h"
 
-/* ================================================================
- * 清理函数 — 逆序释放资源
- *
- * 关键: 顺序错了会死机!
- * 使用状态机保证中间某步失败时也能正确跳过
- * ================================================================ */
+/* 仅主线程写入。清理按启动成功的最后阶段逐项判断，在 VB 退出后统一复位。 */
+typedef enum {
+    STATUS_IDLE,
+    STATUS_VB_INIT,
+    STATUS_VENC_CREATED,
+    STATUS_VENC_STARTED,
+    STATUS_VICAP_INIT,
+    STATUS_BOUND,
+    STATUS_STREAM_STARTED
+} pipeline_status;
+
+static pipeline_status status;
+
+k_s32 pipeline_start(void)
+{
+    k_s32 ret = vb_init();
+    if (ret) return ret;
+    status = STATUS_VB_INIT;
+
+    ret = venc_create_chn(VENC_CHN, ENC_BITRATE);
+    if (ret) return ret;
+    status = STATUS_VENC_CREATED;
+
+    /* OSD 需在 VENC 通道启动前 attach。 */
+    ret = osd_init();
+    if (ret) return ret;
+
+    ret = venc_start_chn(VENC_CHN);
+    if (ret) return ret;
+    status = STATUS_VENC_STARTED;
+
+    ret = vicap_config(SENSOR_TYPE);
+    if (ret) return ret;
+    status = STATUS_VICAP_INIT;
+
+    ret = vi_bind_venc();
+    if (ret) return ret;
+    status = STATUS_BOUND;
+
+    ret = vicap_start();
+    if (ret) return ret;
+    status = STATUS_STREAM_STARTED;
+
+    ret = stream_export_init(STREAM_EXPORT_DATAFIFO);
+    if (ret) return ret;
+
+    ret = ai_motion_thread_start();
+    if (ret) return ret;
+
+    return stream_thread_start();
+}
+
 void pipeline_cleanup(void)
 {
     k_s32 ret;
@@ -14,26 +60,21 @@ void pipeline_cleanup(void)
     LOG("Cleanup flow: producer-stop-before-stream-stop");
     ai_motion_thread_stop();
 
-    /* 5. 停 VICAP 流 */
-    if (g_status >= STATUS_STREAM_STARTED) {
+    if (status >= STATUS_STREAM_STARTED) {
         LOG("vicap_stop_stream start");
         ret = kd_mpi_vicap_stop_stream(VICAP_DEV);
         CHECK_RET(ret, __func__, __LINE__);
         LOG("vicap_stop_stream done ret=0x%x", ret);
     }
 
-    /* 4. 解绑 */
-    if (g_status >= STATUS_BINDED) {
-        k_mpp_chn vi_mpp_chn  = { .mod_id = K_ID_VI,   .dev_id = VICAP_CHN, .chn_id = VICAP_CHN };
-        k_mpp_chn venc_mpp_chn = { .mod_id = K_ID_VENC, .dev_id = 0,         .chn_id = VENC_CHN };
+    if (status >= STATUS_BOUND) {
         LOG("sys_unbind VI->VENC start");
-        ret = kd_mpi_sys_unbind(&vi_mpp_chn, &venc_mpp_chn);
+        ret = vi_unbind_venc();
         CHECK_RET(ret, __func__, __LINE__);
         LOG("sys_unbind VI->VENC done ret=0x%x", ret);
     }
 
-    /* 3. 反初始化 VICAP */
-    if (g_status >= STATUS_VICAP_INIT) {
+    if (status >= STATUS_VICAP_INIT) {
         LOG("vicap_deinit start");
         ret = kd_mpi_vicap_deinit(VICAP_DEV);
         CHECK_RET(ret, __func__, __LINE__);
@@ -46,12 +87,8 @@ void pipeline_cleanup(void)
     stream_export_deinit();
     LOG("stream_export_deinit done");
 
-    /*
-     * 2. 停 VENC 后再 detach 2D OSD，最后销毁 VENC。
-     * VENC 2D OSD 在通道 create 后、start 前 attach；清理时需要先停止
-     * VICAP/VENC 数据流，避免 detach_2d 在通道运行中阻塞。
-     */
-    if (g_status >= STATUS_VENC_STARTED) {
+    /* 运行中的 VENC detach_2d 可能阻塞，OSD 必须在停止 VENC 后、销毁通道前 detach。 */
+    if (status >= STATUS_VENC_STARTED) {
         LOG("venc_stop start");
         ret = kd_mpi_venc_stop_chn(VENC_CHN);
         CHECK_RET(ret, __func__, __LINE__);
@@ -60,24 +97,25 @@ void pipeline_cleanup(void)
     LOG("osd_deinit start");
     osd_deinit();
     LOG("osd_deinit done");
-    if (g_status >= STATUS_VENC_CREATED) {
+
+    if (status >= STATUS_VENC_CREATED) {
         LOG("venc_destroy start");
         ret = kd_mpi_venc_destroy_chn(VENC_CHN);
         CHECK_RET(ret, __func__, __LINE__);
         LOG("venc_destroy done ret=0x%x", ret);
-    }
 
-    /* 1. 关闭 VENC fd + 退出 VB */
-    if (g_status >= STATUS_VENC_CREATED) {
         LOG("venc_close_fd start");
-        kd_mpi_venc_close_fd();
+        ret = kd_mpi_venc_close_fd();
+        CHECK_RET(ret, __func__, __LINE__);
         LOG("venc_close_fd done");
     }
-    if (g_status >= STATUS_VB_INIT) {
+
+    if (status >= STATUS_VB_INIT) {
         LOG("vb_exit start");
         ret = kd_mpi_vb_exit();
         CHECK_RET(ret, __func__, __LINE__);
         LOG("vb_exit done ret=0x%x", ret);
+        status = STATUS_IDLE;
     }
 
     LOG("Cleanup complete");

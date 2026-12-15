@@ -7,7 +7,7 @@ ipc_header="$root/big_core/mpp_pipeline/mpp_nalu_ipc.h"
 ipc_file="$root/big_core/mpp_pipeline/stream_nalu_ipc.c"
 export_file="$root/big_core/mpp_pipeline/stream_export.c"
 motion_thread_file="$root/big_core/mpp_pipeline/motion_thread.c"
-pipeline_file="$root/big_core/mpp_pipeline/mpp_pipeline.c"
+pipeline_file="$root/big_core/mpp_pipeline/media_cleanup.c"
 vb_file="$root/big_core/mpp_pipeline/media_vb.c"
 venc_file="$root/big_core/mpp_pipeline/media_venc.c"
 
@@ -68,7 +68,7 @@ require_pattern "$export_file" 'SNAPSHOT_WAIT_IDR_FRAMES[[:space:]]+\(VENC_GOP[[
     "snapshot selection must wait for an IDR/header frame before falling back"
 require_pattern "$export_file" 'stream_export_has_header_pack' \
     "snapshot selection must keep detecting natural VENC header packs"
-require_pattern "$export_file" 'has_header[[:space:]]*\|\|[[:space:]]*g_snapshot_wait_frames[[:space:]]*>=[[:space:]]*SNAPSHOT_WAIT_IDR_FRAMES' \
+require_pattern "$export_file" 'has_header[[:space:]]*\|\|[[:space:]]*snapshots\.wait_frames[[:space:]]*>=[[:space:]]*SNAPSHOT_WAIT_IDR_FRAMES' \
     "snapshot selection must prefer a natural header and retain the frame-count fallback"
 if grep -Eq 'kd_mpi_venc_request_idr' "$export_file"; then
     echo "stream export must not force an immediate IDR for snapshot requests"
@@ -100,7 +100,7 @@ if [ "$pipeline_order" != "ok" ]; then
 fi
 
 motion_event_order=$(awk '
-    /static void ai_motion_thread\(/ { in_function = 1 }
+    /static void handle_motion_event\(/ { in_function = 1 }
     in_function && /osd_set_motion_visible\(1,/ { osd_line = NR }
     in_function && /stream_export_request_snapshot\(&snapshot_req\)/ { snapshot_line = NR }
     in_function && /^}/ {

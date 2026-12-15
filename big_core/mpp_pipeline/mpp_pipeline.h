@@ -57,7 +57,7 @@
 /* 对齐宏 */
 #define ALIGN_UP(addr, size)  (((addr) + ((size) - 1U)) & (~((size) - 1U)))
 
-/* 每块大小 (与 sample_venc.c 对齐) */
+/* 主路沿用已有的 0xFFF 参数。它与 AI 路径的 0x1000 不同，改动需重新验证池大小。 */
 #define FRAME_BUF_SIZE   ALIGN_UP(ENC_WIDTH * ENC_HEIGHT * 2, 0xFFF)
 #define STREAM_BUF_SIZE  ALIGN_UP(ENC_WIDTH * ENC_HEIGHT / 2, 0xFFF)
 #define CHN_BUF_SIZE     ALIGN_UP(ENC_WIDTH * ENC_HEIGHT * 3 / 2, 0xFFF)
@@ -78,21 +78,16 @@
 #define AI_CHN_BUF_SIZE  ALIGN_UP(AI_WIDTH * AI_HEIGHT * 3 / 2, 0x1000)
 #endif
 
-/* 自动退出时间 (秒): 当前已停用，保留宏便于恢复 10 分钟验收模式 */
-#define AUTO_EXIT_SEC   600
-
 /* VENC 码流线程配置 */
 #define VENC_MAX_PACKS                 MPP_MAX_STREAM_PACKS
 #define VENC_GET_STREAM_TIMEOUT_MS     200
 #define AI_FRAME_DUMP_TIMEOUT_MS       50
 
 /* RT-Thread 线程配置: 数值越小优先级越高 */
-#define STREAM_THREAD_STACK_SIZE       16384
+#define WORKER_STACK_SIZE              16384
+#define WORKER_TIMESLICE               10
 #define STREAM_THREAD_PRIORITY         20
-#define STREAM_THREAD_TIMESLICE        10
-#define AI_THREAD_STACK_SIZE           16384
 #define AI_THREAD_PRIORITY             22
-#define AI_THREAD_TIMESLICE            10
 
 /* 通道 ID */
 #define VENC_CHN    0
@@ -100,28 +95,20 @@
 #define VICAP_CHN   VICAP_CHN_ID_0
 #define AI_VICAP_CHN VICAP_CHN_ID_2
 
-/* 管线状态机 — 用于清理时正确跳过未初始化的步骤 */
-typedef enum {
-    STATUS_IDLE = 0,
-    STATUS_VB_INIT,
-    STATUS_VENC_CREATED,
-    STATUS_VENC_STARTED,
-    STATUS_VICAP_INIT,
-    STATUS_BINDED,
-    STATUS_STREAM_STARTED,
-    STATUS_RUNNING,
-    STATUS_BUTT
-} pipeline_status;
-
 #define THREAD_EXIT_POLL_MS             100
 #define STREAM_THREAD_EXIT_TIMEOUT_MS   3000
 #define AI_THREAD_EXIT_TIMEOUT_MS       3000
 
 extern volatile sig_atomic_t g_running;
-extern volatile sig_atomic_t g_stream_running;
-extern pipeline_status g_status;
-extern rt_thread_t g_stream_tid;
-extern rt_sem_t g_stream_exit_sem;
+/* 退出信号量在启动前建立，待线程发出最后一条通知后由主线程删除。 */
+typedef struct {
+    volatile sig_atomic_t running;
+    rt_sem_t exited;
+} pipeline_worker;
+
+k_s32 worker_start(pipeline_worker *worker, const char *name, const char *sem_name,
+                   void (*entry)(void *), void *arg, rt_uint8_t priority);
+k_bool worker_stop(pipeline_worker *worker, const char *label, k_u32 timeout_ms);
 
 #define CHECK_RET(ret, func, line)  do { \
     if (ret) \
@@ -131,14 +118,15 @@ extern rt_sem_t g_stream_exit_sem;
 /* 带标签的日志 */
 #define LOG(fmt, ...)  printf("[MPP] " fmt "\n", ##__VA_ARGS__)
 
+k_s32 pipeline_start(void);
 k_s32 vb_init(void);
 k_s32 venc_create_chn(k_u32 chn, k_u32 bitrate);
 k_s32 venc_start_chn(k_u32 chn);
-k_s32 vicap_try_config(k_vicap_sensor_type sensor_type);
 k_s32 vicap_config(k_vicap_sensor_type sensor_type);
 k_s32 vi_bind_venc(void);
+k_s32 vi_unbind_venc(void);
 k_s32 vicap_start(void);
-void stream_thread(void *arg);
+k_s32 stream_thread_start(void);
 void stream_thread_stop(void);
 void pipeline_cleanup(void);
 

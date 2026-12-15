@@ -7,6 +7,7 @@ cwd = GetCurrentDir()
 # --- 源码白名单 ---
 src = [
     'mpp_pipeline.c',
+    'pipeline_worker.c',
     'media_vb.c',
     'media_venc.c',
     'media_vicap.c',

@@ -1407,6 +1407,11 @@ static void *datafifo_rtp_sender_loop(int sock)
                 timestamp = frame_rtp_ts;
             }
             send_ret = RTP_SEND_OK;
+            /* VENC may emit VPS/SPS/PPS before the first client sends PLAY. */
+            if (!can_send && !h265_have_all_parameter_sets()) {
+                send_ret = datafifo_process_copied_frame_for_playback(
+                    sock, NULL, &owned_frame.frame, NULL, 0, ssrc, 0, NULL, NULL);
+            }
             for (int ti = 0; ti < target_count; ti++) {
                 int slot = targets[ti].slot;
                 int target_need_parameter_sets;

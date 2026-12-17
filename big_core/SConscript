@@ -4,22 +4,38 @@ import glob
 
 cwd = GetCurrentDir()
 
+# --- 可复现的运动检测 A/B 构建覆盖 ---
+variant_defines = []
+
+ai_motion_fps = ARGUMENTS.get('AI_MOTION_ACQUIRE_FPS')
+if ai_motion_fps is not None:
+    if ai_motion_fps not in ('5', '10'):
+        raise ValueError('AI_MOTION_ACQUIRE_FPS must be 5 or 10, got %s' % ai_motion_fps)
+    variant_defines.append('AI_MOTION_ACQUIRE_FPS=%s' % ai_motion_fps)
+
+motion_diag = ARGUMENTS.get('MOTION_STATE_DIAG_ENABLE')
+if motion_diag is not None:
+    if motion_diag not in ('0', '1'):
+        raise ValueError('MOTION_STATE_DIAG_ENABLE must be 0 or 1, got %s' % motion_diag)
+    variant_defines.append('MOTION_STATE_DIAG_ENABLE=%s' % motion_diag)
+
 # --- 源码白名单 ---
 src = [
-    'mpp_pipeline/mpp_pipeline.c',
-    'mpp_pipeline/media_vb.c',
-    'mpp_pipeline/media_venc.c',
-    'mpp_pipeline/media_vicap.c',
-    'mpp_pipeline/media_bind.c',
-    'mpp_pipeline/media_cleanup.c',
-    'mpp_pipeline/stream_export.c',
-    'mpp_pipeline/stream_nalu_ipc.c',
-    'mpp_pipeline/media_osd.c',
-    'mpp_pipeline/motion_ai_frame.c',
-    'mpp_pipeline/motion_detect_default.c',
+    'mpp_pipeline/app/mpp_pipeline.c',
+    'mpp_pipeline/app/pipeline_worker.c',
+    'mpp_pipeline/media/media_vb.c',
+    'mpp_pipeline/media/media_venc.c',
+    'mpp_pipeline/media/media_vicap.c',
+    'mpp_pipeline/media/media_bind.c',
+    'mpp_pipeline/app/media_cleanup.c',
+    'mpp_pipeline/stream/stream_export.c',
+    'mpp_pipeline/stream/stream_nalu_ipc.c',
+    'mpp_pipeline/media/media_osd.c',
+    'mpp_pipeline/motion/motion_ai_frame.c',
+    'mpp_pipeline/motion/motion_detect_default.c',
     'mpp_pipeline/motion_detect.c',
-    'mpp_pipeline/motion_adapter.c',
-    'mpp_pipeline/motion_thread.c',
+    'mpp_pipeline/motion/motion_adapter.c',
+    'mpp_pipeline/motion/motion_thread.c',
 ]
 
 # --- MPP 头文件路径 ---
@@ -27,6 +43,8 @@ MPP_INC = '/home/ubuntu/k230_sdk/src/big/mpp'
 DATAFIFO_ROOT = '/home/ubuntu/k230_sdk/src/common/cdk/user/component/datafifo'
 CPPPATH = [
     cwd,
+    os.path.join(cwd, 'mpp_pipeline'),
+    os.path.join(cwd, 'mpp_pipeline', 'include'),
     os.path.join(MPP_INC, 'include'),
     os.path.join(MPP_INC, 'include/comm'),
     os.path.join(MPP_INC, 'include/ioctl'),
@@ -51,5 +69,7 @@ old_flags = env.get('CCFLAGS', '')
 new_flags = old_flags.replace('-Werror', '')
 env.Replace(CCFLAGS=new_flags)
 
-group = DefineGroup('big_app', src, depend=[''], CPPPATH=CPPPATH, LIBS=LIBS, LIBPATH=LIBPATH)
+group = DefineGroup('big_app', src, depend=[''], CPPPATH=CPPPATH,
+                    CPPDEFINES=variant_defines,
+                    LIBS=LIBS, LIBPATH=LIBPATH)
 Return('group')

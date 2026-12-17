@@ -2,14 +2,14 @@
 set -eu
 
 root=${1:-.}
-header="$root/big_core/mpp_pipeline/mpp_pipeline.h"
+header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
 ipc_header="$root/big_core/mpp_pipeline/mpp_nalu_ipc.h"
-ipc_file="$root/big_core/mpp_pipeline/stream_nalu_ipc.c"
-export_file="$root/big_core/mpp_pipeline/stream_export.c"
-motion_thread_file="$root/big_core/mpp_pipeline/motion_thread.c"
-pipeline_file="$root/big_core/mpp_pipeline/mpp_pipeline.c"
-vb_file="$root/big_core/mpp_pipeline/media_vb.c"
-venc_file="$root/big_core/mpp_pipeline/media_venc.c"
+ipc_file="$root/big_core/mpp_pipeline/stream/stream_nalu_ipc.c"
+export_file="$root/big_core/mpp_pipeline/stream/stream_export.c"
+motion_thread_file="$root/big_core/mpp_pipeline/motion/motion_thread.c"
+pipeline_file="$root/big_core/mpp_pipeline/app/media_cleanup.c"
+vb_file="$root/big_core/mpp_pipeline/media/media_vb.c"
+venc_file="$root/big_core/mpp_pipeline/media/media_venc.c"
 
 require_pattern() {
     file=$1
@@ -66,18 +66,18 @@ require_pattern "$export_file" 'SNAPSHOT_PENDING_MAX[[:space:]]+4U' \
     "snapshot request queue must hold four pending requests"
 require_pattern "$export_file" 'SNAPSHOT_WAIT_IDR_FRAMES[[:space:]]+\(VENC_GOP[[:space:]]*\+[[:space:]]*2U\)' \
     "snapshot selection must wait for an IDR/header frame before falling back"
-require_pattern "$export_file" 'kd_mpi_venc_request_idr\(req\.source_chn\)' \
-    "snapshot queueing must request an immediate IDR on the source VENC channel"
-require_pattern "$export_file" 'request IDR failed.*wait for natural IDR' \
-    "snapshot IDR request failure must log the natural-IDR fallback"
+require_pattern "$export_file" 'stream_export_has_header_pack' \
+    "snapshot selection must keep detecting natural VENC header packs"
+require_pattern "$export_file" 'has_header[[:space:]]*\|\|[[:space:]]*snapshots\.wait_frames[[:space:]]*>=[[:space:]]*SNAPSHOT_WAIT_IDR_FRAMES' \
+    "snapshot selection must prefer a natural header and retain the frame-count fallback"
+if grep -Eq 'kd_mpi_venc_request_idr' "$export_file"; then
+    echo "stream export must not force an immediate IDR for snapshot requests"
+    exit 1
+fi
 require_pattern "$export_file" 'Snapshot mock IPC event' \
     "local-log export mode must emit a mock snapshot IPC event"
 require_pattern "$motion_thread_file" 'stream_export_request_snapshot' \
     "AI motion thread must request a snapshot after a motion event"
-require_pattern "$venc_file" 'ret[[:space:]]*=[[:space:]]*kd_mpi_venc_enable_idr\(chn,[[:space:]]*K_TRUE\)' \
-    "VENC channel creation must enable runtime IDR requests"
-require_pattern "$venc_file" 'kd_mpi_venc_enable_idr failed' \
-    "VENC IDR enable failure must be checked and logged"
 require_pattern "$venc_file" 'stream_export_get_pending_count' \
     "stream_thread stats must include DATAFIFO pending depth"
 require_pattern "$vb_file" '6\*4MB \+ 4\*1MB' \
@@ -99,45 +99,8 @@ if [ "$pipeline_order" != "ok" ]; then
     exit 1
 fi
 
-venc_idr_enable_order=$(awk '
-    /kd_mpi_venc_create_chn\(chn,[[:space:]]*&attr\)/ { create_line = NR }
-    /g_status[[:space:]]*=[[:space:]]*STATUS_VENC_CREATED/ { created_state_line = NR }
-    /kd_mpi_venc_enable_idr\(chn,[[:space:]]*K_TRUE\)/ { enable_line = NR }
-    /kd_mpi_venc_start_chn\(chn\)/ { start_line = NR }
-    END {
-        if (create_line > 0 && created_state_line > create_line &&
-            enable_line > created_state_line && start_line > enable_line) {
-            print "ok";
-        } else {
-            print "bad";
-        }
-    }
-' "$venc_file")
-if [ "$venc_idr_enable_order" != "ok" ]; then
-    echo "VENC IDR must be enabled after create/cleanup-state setup and before channel start"
-    exit 1
-fi
-
-snapshot_request_order=$(awk '
-    /k_s32 stream_export_request_snapshot\(/ { in_function = 1 }
-    in_function && /g_pending_snapshot_count\+\+/ { queue_line = NR }
-    in_function && /kd_mpi_venc_request_idr\(req\.source_chn\)/ { idr_line = NR }
-    in_function && /^}/ {
-        if (queue_line > 0 && idr_line > queue_line) {
-            print "ok";
-        } else {
-            print "bad";
-        }
-        exit;
-    }
-' "$export_file")
-if [ "$snapshot_request_order" != "ok" ]; then
-    echo "snapshot request must enter the queue before requesting an immediate IDR"
-    exit 1
-fi
-
 motion_event_order=$(awk '
-    /static void ai_motion_thread\(/ { in_function = 1 }
+    /static void handle_motion_event\(/ { in_function = 1 }
     in_function && /osd_set_motion_visible\(1,/ { osd_line = NR }
     in_function && /stream_export_request_snapshot\(&snapshot_req\)/ { snapshot_line = NR }
     in_function && /^}/ {
@@ -150,7 +113,7 @@ motion_event_order=$(awk '
     }
 ' "$motion_thread_file")
 if [ "$motion_event_order" != "ok" ]; then
-    echo "AI motion event must show OSD before queueing and forcing the snapshot IDR"
+    echo "AI motion event must show OSD before queueing the snapshot request"
     exit 1
 fi
 

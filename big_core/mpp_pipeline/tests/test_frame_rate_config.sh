@@ -2,9 +2,9 @@
 set -eu
 
 root=${1:-.}
-header="$root/big_core/mpp_pipeline/mpp_pipeline.h"
-vicap_file="$root/big_core/mpp_pipeline/media_vicap.c"
-venc_file="$root/big_core/mpp_pipeline/media_venc.c"
+header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
+vicap_file="$root/big_core/mpp_pipeline/media/media_vicap.c"
+venc_file="$root/big_core/mpp_pipeline/media/media_venc.c"
 
 require_pattern() {
     file=$1
@@ -26,7 +26,7 @@ require_pattern "$header" '^[[:space:]]*#define[[:space:]]+VICAP_OUTPUT_FPS[[:sp
 require_pattern "$header" '^[[:space:]]*#define[[:space:]]+VENC_GOP[[:space:]]+DST_FPS([[:space:]]|$)' \
     "VENC_GOP must track DST_FPS so the IDR interval stays near one second"
 
-require_pattern "$vicap_file" 'chn_attr\.fps[[:space:]]*=[[:space:]]*VICAP_OUTPUT_FPS;' \
+require_pattern "$vicap_file" 'attr\.fps[[:space:]]*=[[:space:]]*VICAP_OUTPUT_FPS;' \
     "VICAP channel attr must apply VICAP_OUTPUT_FPS"
 require_pattern "$venc_file" 'attr\.rc_attr\.cbr\.gop[[:space:]]*=[[:space:]]*VENC_GOP;' \
     "VENC GOP must use VENC_GOP instead of a hard-coded frame count"

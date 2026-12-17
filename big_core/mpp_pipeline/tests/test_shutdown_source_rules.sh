@@ -3,15 +3,17 @@ set -eu
 
 root=${1:-.}
 
-handler=$(sed -n '/static void sig_handler/,/^}/p' "$root/big_core/mpp_pipeline/mpp_pipeline.c")
+handler=$(sed -n '/static void sig_handler/,/^}/p' "$root/big_core/mpp_pipeline/app/mpp_pipeline.c")
 if printf '%s\n' "$handler" | grep -Eq 'LOG\(|printf\('; then
     echo "sig_handler must not call LOG/printf"
     exit 1
 fi
 
 if grep -Eq 'RT_WAITING_FOREVER' \
-    "$root/big_core/mpp_pipeline/mpp_pipeline.c" \
-    "$root/big_core/mpp_pipeline/motion_thread.c"; then
+    "$root/big_core/mpp_pipeline/app/mpp_pipeline.c" \
+    "$root/big_core/mpp_pipeline/motion/motion_thread.c" \
+    "$root/big_core/mpp_pipeline/media/media_venc.c" \
+    "$root/big_core/mpp_pipeline/app/pipeline_worker.c"; then
     echo "shutdown waits must be bounded, not RT_WAITING_FOREVER"
     exit 1
 fi
@@ -22,7 +24,7 @@ enabled_main=$(awk '
     disabled && /^[[:space:]]*#endif([[:space:]]|$)/ { disabled = 0; next }
     in_if0_else && /^[[:space:]]*#endif([[:space:]]|$)/ { in_if0_else = 0; next }
     !disabled { print }
-' "$root/big_core/mpp_pipeline/mpp_pipeline.c")
+' "$root/big_core/mpp_pipeline/app/mpp_pipeline.c")
 if printf '%s\n' "$enabled_main" | grep -Eq 'AUTO_EXIT_SEC|Auto-exit timeout reached|difftime\(time\(NULL\), start\)'; then
     echo "main loop must not enable AUTO_EXIT_SEC auto-exit"
     exit 1
@@ -32,9 +34,9 @@ if ! printf '%s\n' "$enabled_main" | grep -Eq 'while[[:space:]]*\([[:space:]]*g_
     exit 1
 fi
 
-stream_thread_body=$(sed -n '/void stream_thread/,/^}/p' "$root/big_core/mpp_pipeline/media_venc.c")
-if ! printf '%s\n' "$stream_thread_body" | grep -q 'g_stream_running'; then
-    echo "stream_thread must use g_stream_running as its local run flag"
+stream_thread_body=$(sed -n '/void stream_thread/,/^}/p' "$root/big_core/mpp_pipeline/media/media_venc.c")
+if ! printf '%s\n' "$stream_thread_body" | grep -Fq 'while (stream_worker.running)'; then
+    echo "stream_thread must use stream_worker.running as its local run flag"
     exit 1
 fi
 if printf '%s\n' "$stream_thread_body" | grep -q 'while (g_running)'; then
@@ -42,11 +44,11 @@ if printf '%s\n' "$stream_thread_body" | grep -q 'while (g_running)'; then
     exit 1
 fi
 
-ai_motion_file="$root/big_core/mpp_pipeline/motion_thread.c"
+ai_motion_file="$root/big_core/mpp_pipeline/motion/motion_thread.c"
 ai_release_line=$(grep -n 'ai_frame_release(ai_frame_handle)' "$ai_motion_file" | head -n1 | cut -d: -f1)
-ai_osd_line=$(grep -n 'osd_set_motion_visible(1' "$ai_motion_file" | head -n1 | cut -d: -f1)
+ai_osd_line=$(grep -n 'handle_motion_event(&event)' "$ai_motion_file" | head -n1 | cut -d: -f1)
 if [ -z "$ai_release_line" ] || [ -z "$ai_osd_line" ]; then
-    echo "ai motion thread must contain ai_frame_release and osd_set_motion_visible"
+    echo "ai motion thread must contain ai_frame_release and event dispatch"
     exit 1
 fi
 
@@ -60,7 +62,7 @@ if ! grep -q 'osd_poll_auto_hide();' "$ai_motion_file"; then
     exit 1
 fi
 
-osd_file="$root/big_core/mpp_pipeline/media_osd.c"
+osd_file="$root/big_core/mpp_pipeline/media/media_osd.c"
 if grep -Eq 'rt_timer_(create|control|start|stop|delete)' "$osd_file"; then
     echo "OSD auto hide must not use RT timer APIs"
     exit 1
@@ -78,8 +80,9 @@ fi
 
 if grep -q 'osd_control_stop' \
     "$osd_file" \
-    "$root/big_core/mpp_pipeline/mpp_pipeline.h" \
-    "$root/big_core/mpp_pipeline/media_cleanup.c"; then
+    "$root/big_core/mpp_pipeline/include/mpp_pipeline.h" \
+    "$root/big_core/mpp_pipeline/app/media_cleanup.c" \
+    "$root/big_core/mpp_pipeline/app/pipeline_worker.c"; then
     echo "OSD control stop must be folded into osd_deinit"
     exit 1
 fi
@@ -91,7 +94,7 @@ if grep -Eq 'OSD motion request (start|done)|OSD set motion visible (start|done)
     exit 1
 fi
 
-cleanup_file="$root/big_core/mpp_pipeline/media_cleanup.c"
+cleanup_file="$root/big_core/mpp_pipeline/app/media_cleanup.c"
 ai_motion_stop_line=$(grep -n 'ai_motion_thread_stop();' "$cleanup_file" | head -n1 | cut -d: -f1)
 osd_deinit_line=$(grep -n 'osd_deinit();' "$cleanup_file" | head -n1 | cut -d: -f1)
 stream_export_deinit_line=$(grep -n 'stream_export_deinit();' "$cleanup_file" | head -n1 | cut -d: -f1)

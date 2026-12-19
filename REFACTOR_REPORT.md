@@ -6,7 +6,7 @@
 
 分支 `后期针对运动检测优化延迟`，HEAD 为 `0bd7f90285ebc34fb9082e1874c2c6e1aaf0fc38`。以修改前工作区为准，初始无已暂存或已修改文件，仅有未跟踪的 `介绍.md`。快照 32 个文件与 HEAD、基线构建副本逐一匹配。`程序流程.md` 和本报告均为本次新增。历史 ELF、运行记录和旧版 600 秒自动退出说明不作为实测基线。
 
-使用 cloc 1.82 对 `big_core/mpp_pipeline` 下全部业务 C 文件及头文件逐文件统计，头文件按 C 处理。排除测试、队友维护的 `motion_detect.c` 和自动生成的图片头。计入弱默认实现、协议头及新增的 `pipeline_worker.c`、`mpp_time.h`、`stream_nalu_ipc.h`。减少比例按（基线 − 完成后）÷ 基线计算，负数表示增加。
+以下行数与复杂度统计属于早期重构阶段的历史数据，不代表当前 `b4110a3` 分支或本次 DATAFIFO 修复后的行数。早期统计包含 `stream_nalu_ipc.h`，后续目录整理以及本次重构已替换写端文件。减少比例按（基线 − 完成后）÷ 基线计算，负数表示增加。
 
 | 模块 | 基线 | 完成后 | 减少行数 | 减少比例 |
 |---|---:|---:|---:|---:|
@@ -50,7 +50,9 @@ flowchart TD
     A --> O
     A -->|快照| X
     E -->|pack 元数据| X
-    X --> P[stream_nalu_ipc]
+    X --> P[stream_export_backend]
+    P --> W[datafifo_writer]
+    P --> R[venc_pending_streams]
     E --> W[pipeline_worker]
     A --> W
 ```
@@ -60,7 +62,7 @@ flowchart TD
 | 入口、media_cleanup | 启动状态分散在硬件模块。主线程按最后成功阶段统一回滚 | 注册 SIGINT/SIGTERM，依次初始化 VB、创建 VENC、初始化 OSD、启动 VENC、配置 VICAP、绑定、启流、初始化导出、启动 AI 和取流线程 |
 | media_vb、media_vicap、media_bind | 去掉重复配置副本，传感器信息直接写入设备属性。绑定与解绑复用端点 | 主线程持有公共池和设备生命周期。配置失败按 CSI2、CSI0、CSI1 回退，VICAP init 失败先尝试 deinit |
 | media_venc、stream_export | 分离取流与归还，合并快照队列状态，队尾从队首和长度推导 | 取流线程持有 VENC 流，栈上 pack 仅当次有效。本地模式、停止期间取得的尾帧和提交失败均由该线程归还 |
-| stream_nalu_ipc | 原来多处清槽和统计。统一预留、撤销、回调及关闭 | 写前 drain 并查空间，仅复制物理地址、PTS 等凭据。write 与 WRITE_DONE 均成功后 pending 接管。小核借读，READ_DONE 按 seq 和 chn 匹配，使用本地副本重建 pack 并归还 |
+| stream_export_backend、datafifo_writer、venc_pending_streams | 分开交付协调、FIFO 写入和凭据回收 | pending 预留后进入发布中，READ_DONE 使用本地副本归还；调用返回后再清槽，防止同步回调重复释放和提前复用 |
 | motion_ai_frame、motion_adapter、motion_thread | 合并 stride、时钟、健康计数及调度路径，隔离事件副作用 | AI 线程持有 dump 与映射，检测只借用 Y 视图。先 munmap 再归还帧，映射失败也还帧。检测与归还成功才处理事件，OSD 报错仍尝试快照 |
 | media_osd | 合并部分初始化失败的释放路径，物理地址只在初始化时保存为局部量 | 主线程申请 VB 块、映射、写 ARGB 和刷新缓存，attach 成功后失败才 detach。运行期间 AI 线程改 alpha 并轮询单调时钟，避免历史定时器删除阻塞 |
 | pipeline_worker | 两份线程创建及等待代码合并。每个业务模块私有运行标志和退出信号量 | 主线程创建信号量和动态线程，启动失败回滚。线程返回前通知，主线程确认后删信号量。正常返回的线程由 RT-Thread 回收 |
@@ -102,7 +104,17 @@ taskset -c 0 scons -j4 --verbose AI_MOTION_ACQUIRE_FPS=10 MOTION_STATE_DIAG_ENAB
 
 以下为基线已有问题，按行为保持要求另列，未调整故障策略。
 
-- **优先处理 DATAFIFO 写入边界。** SDK `k_datafifo.h` 要求输入达到配置项长，写端库按项长复制。当前传入的消息对象仅 240 B，按 512 B 拷贝存在越界读取风险。mock 仅读取有效消息字段，ASan 结果不覆盖 SDK 的完整拷贝。建议独立评审为写端准备完整且填充清零的 512 B 存储，保留协议布局并验证读端。
+- **DATAFIFO 写入边界已修复。** writer 提供完整 512 B 清零缓冲区。主机 mock 对整个项执行复制并断言协议消息尾部为零。设备端库与跨核读端仍需上板验证。
+
+## DATAFIFO 写入与 pending 回收修复
+
+按已批准计划，在当前工作区基线 `b4110a3` 上将导出职责拆为 `stream_export.c`、`stream_export_backend.c`、`datafifo_writer.c` 和 `venc_pending_streams.c`。两份 SCons 清单均显式包含三个新模块。`stream_export.c` 继续处理快照队列及关键帧选择，backend 负责交付协调和统计，writer 负责 FIFO 生命周期、空间查询、项写入和 drain，pending 模块负责凭据、序号匹配和 VENC 码流归还。
+
+共享 v1 消息仍为 240 字节，字段偏移及 512 字节 FIFO 项数不变。writer 在每次写入前清零 512 字节本地项，再复制消息。主机 mock 现在复制完整 512 字节并断言消息尾部为零。`stream_export_submit_venc_stream` 以 `stream_release_owner` 明确归还责任。
+
+pending 使用 RESERVED、PUBLISHING、PUBLISHED 和 DONE_DURING_PUBLISH 状态。同步 READ_DONE 会立即归还一次，并将槽位置为完成待结状态，直到提交调用返回才清槽。写入和 WRITE_DONE 失败撤销凭据，由取流线程归还。WRITE_DONE 失败沿用原策略，依赖 SDK 失败时没有发布该项这一假设。
+
+验证结果：主机回归通过，涵盖 FIFO 拥塞、pending 满、写入错误、WRITE_DONE 错误、普通写调用内同步回调、WRITE_DONE 调用内同步回调、延迟与乱序回调、重复及未知回调、drain、退出回收和快照队列绕回。ASan/UBSan 主机回归通过，五个现有源码规则脚本通过。默认及 `AI_MOTION_ACQUIRE_FPS=10 MOTION_STATE_DIAG_ENABLE=1` SCons 构建成功，链接仍报告既有 RWX segment 警告。未烧录设备，跨核行为与硬件稳定性仍待上板确认。
 - 线程超时会保留信号量并继续清理，迟退线程可能访问已释放资源。残留 pending 强制归还也依赖消费者及时结束。建议单独设计超时隔离和跨核停止确认。
 - VENC release 报错仍清槽，OSD 设置失败可能使本地 alpha 与硬件不一致。清理错误仍可能显示 PASSED，退出码只反映启动结果。应结合 SDK 日志复查。提交 `135215d` 使用的主路对齐参数为 `0xFFF`，后续工作区变化见下文。
 

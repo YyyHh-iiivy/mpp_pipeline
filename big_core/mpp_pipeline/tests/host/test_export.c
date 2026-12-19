@@ -15,9 +15,11 @@ enum failure { NONE, OPEN, PHY, REGISTER, DRAIN, QUERY, WRITE, DONE };
 static enum failure fail;
 static K_DATAFIFO_RELEASESTREAM_FN_PTR reader_done;
 static mpp_nalu_ipc_msg message, queue[3];
+static unsigned char fifo_item[512];
 static unsigned int depth, drains, releases, acknowledge, skip, opens, closes;
 static unsigned int available = 512;
 static int ack_on_write;
+static int ack_on_done;
 static int critical;
 static k_u64 expected_address;
 static k_u64 now = 1234;
@@ -79,7 +81,14 @@ k_s32 kd_datafifo_cmd(k_datafifo_handle handle, k_datafifo_cmd_e cmd, void *arg)
         assert(arg == NULL && depth < 3);
         if (fail == DONE)
             return -7;
-        queue[depth++] = message;
+        memcpy(&queue[depth], fifo_item, sizeof(message));
+        for (size_t i = sizeof(message); i < sizeof(fifo_item); i++)
+            assert(fifo_item[i] == 0);
+        depth++;
+        if (ack_on_done) {
+            reader_done(&queue[depth - 1]);
+            depth--;
+        }
         return 0;
     default:
         abort();
@@ -98,10 +107,11 @@ k_s32 kd_datafifo_write(k_datafifo_handle handle, void *item)
 {
     assert(!critical && handle == 42);
     if (item) {
-        /* Only the protocol payload is modelled, not SDK item padding. */
+        /* Model SDK's complete 512 byte item copy. */
         if (ack_on_write)
             complete_oldest();
-        message = *(mpp_nalu_ipc_msg *)item;
+        memcpy(fifo_item, item, sizeof(fifo_item));
+        memcpy(&message, fifo_item, sizeof(message));
         return fail == WRITE ? -7 : 0;
     }
     drains++;
@@ -146,10 +156,10 @@ static void submit(k_venc_pack_type type, int expected, k_bool caller)
         {0x4567, 202, 9876543211UL, type}
     };
     k_venc_stream stream = {packs, 2};
-    k_bool release = K_FALSE;
+    stream_release_owner owner = STREAM_RELEASE_BY_CALLER;
 
-    assert(stream_export_submit_venc_stream(2, &stream, &release) == expected);
-    assert(release == caller && !critical);
+    assert(stream_export_submit_venc_stream(2, &stream, &owner) == expected);
+    assert(owner == (caller ? STREAM_RELEASE_BY_CALLER : STREAM_RELEASE_BY_PENDING) && !critical);
     assert(stream_export_get_pending_count() == depth);
     if (!caller) {
         assert(message.magic == 0x4e414c55 && message.version == 1);
@@ -162,13 +172,13 @@ static void submit(k_venc_pack_type type, int expected, k_bool caller)
 
 static void test_pending(void)
 {
-    k_bool caller = K_FALSE;
+    stream_release_owner owner = STREAM_RELEASE_BY_CALLER;
     k_venc_pack too_many[9] = {0};
     k_venc_stream invalid = {too_many, 9};
 
     assert(stream_export_init(STREAM_EXPORT_DATAFIFO) == 0);
-    assert(stream_export_submit_venc_stream(2, NULL, &caller) && caller);
-    assert(stream_export_submit_venc_stream(2, &invalid, &caller) && caller);
+    assert(stream_export_submit_venc_stream(2, NULL, &owner) && owner == STREAM_RELEASE_BY_CALLER);
+    assert(stream_export_submit_venc_stream(2, &invalid, &owner) && owner == STREAM_RELEASE_BY_CALLER);
     for (fail = DRAIN; fail <= DONE; fail++)
         submit(K_VENC_HEADER, -7, K_TRUE);
     fail = NONE;
@@ -227,6 +237,21 @@ static void test_ack_during_write(void)
     assert(releases == before + 2);
 }
 
+static void test_ack_during_write_done(void)
+{
+    unsigned int before = releases;
+
+    assert(!stream_export_init(STREAM_EXPORT_DATAFIFO));
+    ack_on_done = 1;
+    submit(K_VENC_HEADER, 0, K_FALSE);
+    assert(!depth);
+    assert(releases == before + 1 && !stream_export_get_pending_count() && !depth);
+    ack_on_done = 0;
+    expected_address = 0;
+    stream_export_deinit();
+    assert(releases == before + 1);
+}
+
 static void test_snapshots(void)
 {
     snapshot_request_msg request = {.path_hint = "event"};
@@ -276,7 +301,7 @@ static void test_slot_reuse(void)
     k_venc_pack pack = {.len = 4096, .type = K_VENC_P_FRAME};
     k_venc_stream stream = {&pack, 1};
     const unsigned int order[] = {2, 0, 1};
-    k_bool caller;
+    stream_release_owner owner;
     unsigned int before = releases;
 
     for (unsigned int cycle = 0; cycle < 32; cycle++) {
@@ -286,7 +311,7 @@ static void test_slot_reuse(void)
             for (unsigned int i = 0; i < 3; i++) {
                 pack.phys_addr = base + i;
                 pack.pts = pack.phys_addr + 7;
-                assert(!stream_export_submit_venc_stream(2, &stream, &caller) && !caller);
+                assert(!stream_export_submit_venc_stream(2, &stream, &owner) && owner == STREAM_RELEASE_BY_PENDING);
                 assert(message.seq == batch * 3 + i + 1 && !message.reserved);
                 assert(message.total_len == pack.len && message.pack_cnt == 1);
                 assert(message.packs[1].phys_addr == 0 && message.packs[1].len == 0);
@@ -319,6 +344,7 @@ int main(void)
     fail = NONE;
     test_pending();
     test_ack_during_write();
+    test_ack_during_write_done();
     test_snapshots();
     test_slot_reuse();
     assert(!critical && opens == closes);

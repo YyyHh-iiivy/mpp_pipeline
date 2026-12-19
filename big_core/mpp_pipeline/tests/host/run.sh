@@ -35,8 +35,9 @@ else
 fi
 
 cd "$tmp"
-gcc "${flags[@]}" -Dclock_gettime=mock_clock_gettime -c "$stream"/stream_{export,nalu_ipc}.c
-gcc "${flags[@]}" -Wextra "$here/test_export.c" stream_*.o -o test_export
+gcc "${flags[@]}" -Dclock_gettime=mock_clock_gettime -c "$stream"/{stream_export,stream_export_backend,datafifo_writer,venc_pending_streams}.c
+gcc "${flags[@]}" -Wextra "$here/test_export.c" stream_export.o stream_export_backend.o \
+    datafifo_writer.o venc_pending_streams.o -o test_export
 timeout 15 ./test_export | tee export.log
 # Event IDs remain local. Verify delivery order from the observable log.
 awk '/Snapshot request delivered to DATAFIFO/ {

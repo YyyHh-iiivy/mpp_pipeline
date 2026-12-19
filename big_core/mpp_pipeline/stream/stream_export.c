@@ -1,7 +1,7 @@
 #include "mpp_pipeline.h"
 #include "mpp_nalu_ipc.h"
 
-#include "stream_nalu_ipc.h"
+#include "stream_export_backend.h"
 
 #define LOCAL_LOG_FRAME_INTERVAL  30U
 #define SNAPSHOT_PENDING_MAX      4U
@@ -100,7 +100,7 @@ k_s32 stream_export_init(stream_export_mode mode)
     reset_snapshots();
     export_mode = mode;
     local_frames = 0;
-    k_s32 ret = mode == STREAM_EXPORT_DATAFIFO ? nalu_ipc_init() : 0;
+    k_s32 ret = mode == STREAM_EXPORT_DATAFIFO ? stream_export_backend_init() : 0;
     initialized = (ret == 0);
     if (!ret)
         LOG("Stream export mode: %s", mode == STREAM_EXPORT_DATAFIFO ? "datafifo" : "local-log");
@@ -122,21 +122,21 @@ static void log_stream(const k_venc_stream *stream)
 }
 
 k_s32 stream_export_submit_venc_stream(k_u32 chn, const k_venc_stream *stream,
-                                       k_bool *release_by_caller)
+                                       stream_release_owner *release_owner)
 {
-    if (!release_by_caller)
+    if (!release_owner)
         return -1;
-    *release_by_caller = K_TRUE;
+    *release_owner = STREAM_RELEASE_BY_CALLER;
     if (!initialized || !stream || !stream->pack || !stream->pack_cnt)
         return -1;
 
     k_u32 flags = snapshot_flags(stream);
     if (export_mode == STREAM_EXPORT_DATAFIFO) {
-        k_s32 ret = nalu_ipc_submit_stream(chn, stream, flags);
+        k_s32 ret = stream_export_backend_submit(chn, stream, flags);
         if (ret)
             return ret;
         /* WRITE_DONE 成功，pending 独占归还责任。 */
-        *release_by_caller = K_FALSE;
+        *release_owner = STREAM_RELEASE_BY_PENDING;
     } else if (export_mode == STREAM_EXPORT_LOCAL_LOG) {
         log_stream(stream);
     } else {
@@ -150,12 +150,12 @@ k_s32 stream_export_submit_venc_stream(k_u32 chn, const k_venc_stream *stream,
 
 k_s32 stream_export_flush(void)
 {
-    return initialized && export_mode == STREAM_EXPORT_DATAFIFO ? nalu_ipc_flush() : 0;
+    return initialized && export_mode == STREAM_EXPORT_DATAFIFO ? stream_export_backend_flush() : 0;
 }
 
 k_u32 stream_export_get_pending_count(void)
 {
-    return initialized && export_mode == STREAM_EXPORT_DATAFIFO ? nalu_ipc_get_pending_count() : 0;
+    return initialized && export_mode == STREAM_EXPORT_DATAFIFO ? stream_export_backend_pending_count() : 0;
 }
 
 void stream_export_deinit(void)
@@ -164,7 +164,7 @@ void stream_export_deinit(void)
         return;
 
     if (export_mode == STREAM_EXPORT_DATAFIFO)
-        nalu_ipc_deinit();
+        stream_export_backend_deinit();
     reset_snapshots();
     LOG("Stream export deinit");
     initialized = K_FALSE;

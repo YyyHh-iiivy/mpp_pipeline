@@ -12,6 +12,11 @@ typedef enum {
     STREAM_EXPORT_DATAFIFO = 1
 } stream_export_mode;
 
+typedef enum {
+    STREAM_RELEASE_BY_CALLER = 0,
+    STREAM_RELEASE_BY_PENDING = 1
+} stream_release_owner;
+
 typedef struct {
     k_u32 event_id;
     k_u64 detect_time_ms;

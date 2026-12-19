@@ -4,7 +4,9 @@ set -eu
 root=${1:-.}
 header="$root/big_core/mpp_pipeline/include/mpp_pipeline.h"
 ipc_header="$root/big_core/mpp_pipeline/mpp_nalu_ipc.h"
-ipc_file="$root/big_core/mpp_pipeline/stream/stream_nalu_ipc.c"
+ipc_file="$root/big_core/mpp_pipeline/stream/stream_export_backend.c"
+writer_file="$root/big_core/mpp_pipeline/stream/datafifo_writer.c"
+pending_file="$root/big_core/mpp_pipeline/stream/venc_pending_streams.c"
 export_file="$root/big_core/mpp_pipeline/stream/stream_export.c"
 motion_thread_file="$root/big_core/mpp_pipeline/motion/motion_thread.c"
 pipeline_file="$root/big_core/mpp_pipeline/app/media_cleanup.c"
@@ -24,39 +26,37 @@ require_pattern() {
 
 require_pattern "$header" '^[[:space:]]*#define[[:space:]]+OUTPUT_BUF_CNT[[:space:]]+4([[:space:]]|$)' \
     "OUTPUT_BUF_CNT must be 4 for the low-latency RTSP profile"
-require_pattern "$ipc_file" '^[[:space:]]*#define[[:space:]]+NALU_IPC_PENDING_MAX[[:space:]]+3U?([[:space:]]|$)' \
+require_pattern "$pending_file" 'VENC_PENDING_MAX[[:space:]]+3U' \
     "NALU_IPC_PENDING_MAX must cap outstanding DATAFIFO streams at 3"
-require_pattern "$ipc_file" '^[[:space:]]*#define[[:space:]]+NALU_IPC_FIFO_ENTRIES[[:space:]]+NALU_IPC_PENDING_MAX([[:space:]]|$)' \
+require_pattern "$writer_file" 'DATAFIFO_WRITER_PENDING_MAX, MPP_NALU_IPC_ITEM_SIZE' \
     "DATAFIFO entries must track the low-latency pending cap"
 require_pattern "$ipc_header" 'submit_time_ms' \
     "mpp_nalu_ipc_msg must carry big-core submit_time_ms for latency tracing"
 require_pattern "$ipc_header" 'MPP_NALU_IPC_FLAG_SNAPSHOT[[:space:]]+\(1U[[:space:]]*<<[[:space:]]*0\)' \
     "mpp_nalu_ipc.h must define the shared snapshot flag bit"
-require_pattern "$ipc_file" 'nalu_ipc_drop_current_stream' \
+require_pattern "$ipc_file" 'export_stats.dropped' \
     "DATAFIFO backend must explicitly drop the current stream when congested"
-require_pattern "$ipc_file" 'nalu_ipc_log_stats' \
+require_pattern "$ipc_file" 'stream_export_backend_log_stats' \
     "DATAFIFO backend must expose low-frequency pending/drop statistics"
-require_pattern "$ipc_file" 'nalu_ipc_drain_releases' \
+require_pattern "$writer_file" 'datafifo_writer_drain' \
     "DATAFIFO backend must actively drain reader READ_DONE notifications"
-require_pattern "$ipc_file" 'NALU_IPC_DRAIN_MAX_PASSES' \
+require_pattern "$writer_file" 'DATAFIFO_WRITER_DRAIN_MAX_PASSES' \
     "DATAFIFO drain must have a bounded retry cap"
-require_pattern "$ipc_file" 'nalu_ipc_log_pending_slots' \
-    "DATAFIFO backend must log pending slot ages for stuck pending diagnosis"
+require_pattern "$pending_file" 'venc_pending_handle_read_done' \
+    "pending module must own READ_DONE matching and release"
+require_pattern "$writer_file" 'datafifo_writer_flush' \
+    "DATAFIFO writer must expose bounded drain"
 require_pattern "$ipc_file" 'pending_full_after_drain' \
-    "DATAFIFO pending_full path must retry release drain before dropping"
-require_pattern "$ipc_file" 'return[[:space:]]+nalu_ipc_drain_releases\(\)' \
-    "nalu_ipc_flush must reuse the bounded release drain helper"
+    "DATAFIFO pending full path must retry drain before dropping"
+require_pattern "$ipc_file" 'stream_export_backend_log_pending' \
+    "DATAFIFO backend must log pending slot ages"
 require_pattern "$ipc_file" 'seq_gap=' \
     "DATAFIFO stats must expose seq_gap for big/small-core seq alignment"
 require_pattern "$ipc_file" 'read_done_age_ms=' \
     "DATAFIFO stats must expose READ_DONE latency from submit_time_ms"
-require_pattern "$ipc_file" 'NALU IPC READ_DONE' \
+require_pattern "$pending_file" 'NALU IPC READ_DONE' \
     "DATAFIFO release callback must log READ_DONE latency by seq"
-require_pattern "$ipc_file" 'k_s32[[:space:]]+nalu_ipc_submit_stream\(k_u32 chn,' \
-    "DATAFIFO submit API must keep the expected function signature"
-require_pattern "$ipc_file" 'k_u32 flags\)' \
-    "DATAFIFO submit API must accept reserved flags from the export layer"
-require_pattern "$ipc_file" 'msg->reserved[[:space:]]*=[[:space:]]*flags' \
+require_pattern "$pending_file" 'msg->reserved[[:space:]]*=[[:space:]]*flags' \
     "DATAFIFO IPC message must carry snapshot flags in reserved"
 require_pattern "$ipc_file" '\[big\] snapshot flag set seq=' \
     "DATAFIFO backend must log when it submits a snapshot-flagged stream"

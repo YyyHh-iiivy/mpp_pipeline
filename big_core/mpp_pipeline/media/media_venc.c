@@ -52,7 +52,7 @@ typedef struct {
 /* 每次 get 成功都走这里。停止期间取得的最后一帧直接归还，不提交也不计数。 */
 static void deliver_stream(k_u32 chn, k_venc_stream *output, stream_stats *stats)
 {
-    k_bool release_by_caller = K_TRUE;
+    stream_release_owner release_owner = STREAM_RELEASE_BY_CALLER;
 
     if (stream_worker.running) {
         /* 统计沿用非 header pack 数，提交失败也计入取流量。 */
@@ -63,11 +63,11 @@ static void deliver_stream(k_u32 chn, k_venc_stream *output, stream_stats *stats
             stats->interval_frames++;
             stats->bytes += output->pack[i].len;
         }
-        k_s32 ret = stream_export_submit_venc_stream(chn, output, &release_by_caller);
+        k_s32 ret = stream_export_submit_venc_stream(chn, output, &release_owner);
         if (ret)
             LOG("stream_export_submit_venc_stream failed! ret=0x%x", ret);
     }
-    if (release_by_caller) {
+    if (release_owner == STREAM_RELEASE_BY_CALLER) {
         k_s32 ret = kd_mpi_venc_release_stream(chn, output);
         if (ret)
             LOG("kd_mpi_venc_release_stream failed! ret=0x%x", ret);
